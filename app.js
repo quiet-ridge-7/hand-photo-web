@@ -2,9 +2,9 @@
 //   判定は guide.mjs(画面に依存しない)。映像と写真は、この端末の中だけで、扱う(送信しない)。
 //   手のひら・手の甲を、左手 → 右手の順に、4つ(STEPS)、自動で撮る。
 import { createHandLandmarker } from "./hand_setup.mjs";
-import { T, evaluate, facingOf, VERSION, holdProgress, stepHold, motionScore, pointsOf, meanLuma, toGray, sharpness, patchCenters, combineMeasures, makeGuide, GUIDE_TILT_DEG, guideMatch, fingertipRects, nailCropMatrix, SIL, SIL_BONES, PALM_POLY, silDisks, STEPS, nextStep, stepHelp, stepFileName, nailFileName } from "./guide.mjs";
+import { T, evaluate, facingOf, VERSION, holdProgress, stepHold, motionScore, pointsOf, meanLuma, toGray, sharpness, patchCenters, combineMeasures, makeGuide, GUIDE_TILT_DEG, guideMatch, bestGuideMatch, smoothMatch, bestMatchText, fingertipRects, nailCropMatrix, SIL, SIL_BONES, PALM_POLY, silDisks, STEPS, nextStep, stepHelp, stepFileName, nailFileName } from "./guide.mjs";
 
-const APP_VERSION = "v48";   // guide.mjs の VERSION と、同じ値(違えば、古いファイルが、混ざっている)
+const APP_VERSION = "v49";   // guide.mjs の VERSION と、同じ値(違えば、古いファイルが、混ざっている)
 
 const $ = (id) => document.getElementById(id);
 const video = $("video");
@@ -56,6 +56,7 @@ const state = {
   hold: { since: null, progress: 0, ready: false },
   lastVideoTime: -1,
   frameCount: 0,
+  bestMatch: null,   // ガイドとの最大一致(表示用。6コマに1回、計算)
   bright: null,
   sharp: null,
   sharps: [],              // 場所ごとの、くっきり度(確認用の数字に、出す)
@@ -458,7 +459,17 @@ function loop() {
     if (seenHand) { const f = seenHand; $("seen").textContent = "いま見えている手: " + handName(f.hand) + "の" + (f.facing === "palm" ? "手のひら側" : "手の甲側"); }
     else $("seen").textContent = "いま見えている手: (なし)";
   }
-  if (state.frameCount % 5 === 0) $("numbers-text").textContent = lm ? JSON.stringify({ ...r.numbers, sharpPatches: state.sharps, sharpBestIn1s: state.hs.bestSharp == null ? null : Math.round(state.hs.bestSharp) }, null, 1) : "(手が、映っていません) 明るさ: " + (r.numbers.bright ?? "-");
+  // ガイドとの最大一致(平行移動と回転で、いちばん高い一致)。6コマに1回だけ計算する。表示だけで、撮影の条件には、使わない
+  if (!lm || !guide) {
+    if (state.bestMatch) { state.bestMatch = null; $("best-match").textContent = bestMatchText(null); }
+  } else if (state.frameCount % 6 === 0) {
+    const t0 = performance.now(), res = bestGuideMatch(lm, guide, frame), ms = performance.now() - t0;
+    const prev = state.bestMatch && now - state.bestMatch.at < 700 ? state.bestMatch : null;   // 途切れていなければ、前の値と、なめらかにつなぐ
+    state.bestMatch = res ? { ...smoothMatch(prev, res), evals: res.evals, ms, at: now } : null;
+    $("best-match").textContent = bestMatchText(state.bestMatch, state.facingMode === "user");
+  }
+  const bm = state.bestMatch ? { best: Math.round(state.bestMatch.best * 100), overlap: Math.round(state.bestMatch.overlap * 100), moveXPct: Math.round(state.bestMatch.dx * 100), moveYPct: Math.round(state.bestMatch.dy * 100), deg: Math.round(state.bestMatch.deg), ms: Math.round(state.bestMatch.ms * 10) / 10, evals: state.bestMatch.evals } : null;   // 映像の元の向き(右・下が +)。ms: 1回の計算の時間
+  if (state.frameCount % 5 === 0) $("numbers-text").textContent = lm ? JSON.stringify({ ...r.numbers, bestMatch: bm, sharpPatches: state.sharps, sharpBestIn1s: state.hs.bestSharp == null ? null : Math.round(state.hs.bestSharp) }, null, 1) : "(手が、映っていません) 明るさ: " + (r.numbers.bright ?? "-");
   if (state.hs.shoot && step && SEQ_CAPTURE) captureStep("auto");
 }
 

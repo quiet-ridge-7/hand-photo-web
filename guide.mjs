@@ -5,7 +5,7 @@
 
 // ---- しきい値 ----
 // 版(ファイルが、新旧、混ざっていないかを、画面で、確かめるための、印)。 guide.mjs と app.js で、同じ値にする
-export const VERSION = "v48";
+export const VERSION = "v49";
 
 export const T = {
   edge: 0.02,          // 手の点が、画面の端から、この割合より、外にあると、「はみ出している」
@@ -206,6 +206,99 @@ export function guideMatch(lm, guide, frame, withShape = true) {
   const al = alignHand(lm, guide.lm, frame);
   const shape = al ? maskIoU(silhouetteMask(al, frame, guide.sil.gw), guide.sil) : null;
   return { overlap, shape };
+}
+
+// ---- ガイドとの「最大一致」 ----
+// いまの手を、平行移動(右・下)と回転(手のひらの中心のまわり)で動かして、ガイドとの一致した面積が、いちばん高くなる所を探す。大きさは固定(大きさは、別の条件で、見ているため)。
+//   手の形(指の開き方、傾き)の良さが、位置と向きに、左右されずに、分かる。 最大の時の、移動と回転は、「どう動かせば、合うか」の案内に使える。
+//   速くするために、粗い地図(gw マス)で、少しずつ動かして、良くなる方へ進む(山登り)。 最後に、細かい地図で、そのままの値と、比べ直す(最大は、そのままの値より、必ず、同じか、高い)。
+export const BEST = {
+  gw: 80,                       // 探す時の、地図の幅(マス)。ガイドの形の地図は、200 マス
+  range: 0.25,                  // 移動の範囲(画面の短い辺に対する割合。右・下とも、±)
+  maxDeg: 30,                   // 回転の範囲(度。±)
+  stepXY: [0.06, 0.03, 0.015],  // 動かす幅(短い辺に対する割合)。だんだん、細かく
+  stepDeg: [8, 4, 2],           // 回す幅(度)
+  maxIter: 6,                   // 同じ幅で、進む、最大の回数
+  maxEval: 200,                 // 地図を作る、最大の回数(時間の上限)
+};
+
+const palmCenter = (P) => PALM_POLY.reduce((s, i) => ({ x: s.x + P[i].x / PALM_POLY.length, y: s.y + P[i].y / PALM_POLY.length }), { x: 0, y: 0 });
+
+// 手の点を、手のひらの中心(または pivot)のまわりに、deg 度(時計回りが、+)回し、(dx, dy)(画面の短い辺に対する割合)だけ、動かす。 映像の元の向きのまま。
+export function moveHand(lm, frame, { dx = 0, dy = 0, deg = 0 } = {}, pivot = null) {
+  const P = lm.map((q) => px(q, frame)), c = pivot || palmCenter(P), s = shortSide(frame);
+  const co = Math.cos((deg * Math.PI) / 180), si = Math.sin((deg * Math.PI) / 180);
+  return P.map((q) => {
+    const x = q.x - c.x, y = q.y - c.y;
+    return { x: (c.x + co * x - si * y + dx * s) / frame.w, y: (c.y + si * x + co * y + dy * s) / frame.h, z: 0 };
+  });
+}
+
+// 戻り値: { best, overlap, dx, dy, deg, evals }。 best: 最大の一致(0〜1)、overlap: そのままの一致、dx・dy: 手を動かす量(映像の向き。右・下が +。短い辺に対する割合)、deg: 回す量(時計回りが +)。 手かガイドが無ければ null
+export function bestGuideMatch(lm, guide, frame, opt = BEST) {
+  if (!lm || lm.length < 21 || !guide) return null;
+  if (!guide.coarse || guide.coarse.gw !== opt.gw || guide.coarse.w !== frame.w || guide.coarse.h !== frame.h) {
+    guide.coarse = { gw: opt.gw, w: frame.w, h: frame.h, sil: silhouetteMask(guide.lm, frame, opt.gw) };   // ガイドの、粗い地図(1回だけ作って、とっておく)
+  }
+  const target = guide.coarse.sil, P = lm.map((q) => px(q, frame)), pivot = palmCenter(P), s = shortSide(frame);
+  let evals = 0;
+  const score = (p) => { evals++; return maskIoU(silhouetteMask(moveHand(lm, frame, p, pivot), frame, opt.gw), target) ?? 0; };
+  const inRange = (p) => Math.abs(p.dx) <= opt.range + 1e-9 && Math.abs(p.dy) <= opt.range + 1e-9 && Math.abs(p.deg) <= opt.maxDeg + 1e-9;
+  const clamp = (p) => ({ dx: Math.max(-opt.range, Math.min(opt.range, p.dx)), dy: Math.max(-opt.range, Math.min(opt.range, p.dy)), deg: Math.max(-opt.maxDeg, Math.min(opt.maxDeg, p.deg)) });
+  const climb = (start) => {
+    let cur = start, f = score(cur);
+    for (let lv = 0; lv < opt.stepXY.length; lv++) {
+      const sx = opt.stepXY[lv], sd = opt.stepDeg[lv];
+      for (let it = 0; it < opt.maxIter && evals < opt.maxEval; it++) {
+        let next = null, nf = f;
+        for (const d of [[sx, 0, 0], [-sx, 0, 0], [0, sx, 0], [0, -sx, 0], [0, 0, sd], [0, 0, -sd]]) {
+          const n = { dx: cur.dx + d[0], dy: cur.dy + d[1], deg: cur.deg + d[2] };
+          if (!inRange(n)) continue;
+          const v = score(n);
+          if (v > nf + 1e-9) { nf = v; next = n; }
+        }
+        if (!next) break;
+        cur = next; f = nf;
+      }
+    }
+    return { p: cur, f };
+  };
+  // 出発点1: そのまま。 出発点2: 手首と中指の付け根を、ガイドに合わせる向き・位置(範囲の中に、収める)
+  let top = climb({ dx: 0, dy: 0, deg: 0 });
+  const T0 = px(guide.lm[LM.WRIST], frame), T9 = px(guide.lm[LM.MIDDLE_MCP], frame), l0 = P[LM.WRIST], l9 = P[LM.MIDDLE_MCP];
+  if (Math.hypot(l9.x - l0.x, l9.y - l0.y) > 1e-6 && evals < opt.maxEval) {
+    const deg0 = ((Math.atan2(T9.y - T0.y, T9.x - T0.x) - Math.atan2(l9.y - l0.y, l9.x - l0.x)) * 180) / Math.PI;
+    const d0 = ((deg0 + 540) % 360) - 180;   // -180〜180 に
+    const co = Math.cos((d0 * Math.PI) / 180), si = Math.sin((d0 * Math.PI) / 180);
+    const rx = pivot.x + co * (l0.x - pivot.x) - si * (l0.y - pivot.y), ry = pivot.y + si * (l0.x - pivot.x) + co * (l0.y - pivot.y);   // 手首を回した後の位置
+    const second = climb(clamp({ dx: (T0.x - rx) / s, dy: (T0.y - ry) / s, deg: d0 }));
+    if (second.f > top.f) top = second;
+  }
+  // 最後に、細かい地図で、そのままの値と、比べ直す
+  const fine = guide.sil.gw, overlap = maskIoU(silhouetteMask(lm, frame, fine), guide.sil) ?? 0;
+  const atBest = maskIoU(silhouetteMask(moveHand(lm, frame, top.p, pivot), frame, fine), guide.sil) ?? 0;
+  const useBest = atBest > overlap;
+  const p = useBest ? top.p : { dx: 0, dy: 0, deg: 0 };
+  return { best: useBest ? atBest : overlap, overlap, dx: p.dx, dy: p.dy, deg: p.deg, evals };
+}
+
+// 表示の値を、前の値と、なめらかにつなぐ(ちらつきを防ぐ)。 alpha: 新しい値の割合
+export function smoothMatch(prev, now, alpha = 0.5) {
+  if (!now) return null;
+  if (!prev) return { ...now };
+  const mix = (a, b) => a + alpha * (b - a);
+  return { ...now, best: mix(prev.best, now.best), overlap: mix(prev.overlap, now.overlap), dx: mix(prev.dx, now.dx), dy: mix(prev.dy, now.dy), deg: mix(prev.deg, now.deg) };
+}
+
+// 画面に出す1行。 mirror: 前面カメラ(鏡のように映す)。 左右と回す向きは、画面で見た向きに、直す
+export function bestMatchText(res, mirror = false) {
+  if (!res) return "ガイドとの最大一致: —";
+  const pct = (v) => Math.round(v * 100) + "%";
+  const sx = mirror ? -res.dx : res.dx, deg = mirror ? -res.deg : res.deg, parts = [];
+  if (Math.abs(sx) >= 0.01) parts.push((sx > 0 ? "右へ " : "左へ ") + pct(Math.abs(sx)));
+  if (Math.abs(res.dy) >= 0.01) parts.push((res.dy > 0 ? "下へ " : "上へ ") + pct(Math.abs(res.dy)));
+  if (Math.abs(deg) >= 1) parts.push((deg > 0 ? "時計回りに " : "反時計回りに ") + Math.round(Math.abs(deg)) + "度");
+  return "ガイドとの最大一致: " + pct(res.best) + "(いまの一致 " + pct(res.overlap) + ")。" + (parts.length ? parts.join("、") : "位置と向きは、ほぼ合っています");
 }
 
 // 手が、画面の中に、全部、入っているか

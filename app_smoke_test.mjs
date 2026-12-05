@@ -172,6 +172,10 @@ try {
   check("S1 まだ1枚も撮っていない時に、逆の手(右手)が、先に映ったら、右手から始める(右手のひらが『次』。『右手が、先に映ったので、右手から始めます』)", (await stepClass(2)) === "current" && (await stepClass(0)) === "todo" && /次は、「右手のひら」/.test(await text("#mode-help")) && /右手が、先に映ったので、右手から始めます/.test(await text("#seq-note")), await text("#seq-note"));
   check("S1a 右手から始まった時は、左上の表示も、『撮影中: 右手のひら』", /^撮影中: 右手のひら$/.test(await text("#now-label")), await text("#now-label"));
   check("S1b 『いま見えている手』に、『右手の手のひら側』が、出る", /右手の手のひら側/.test(await text("#seen")), await text("#seen"));
+  await waitFor(`/^ガイドとの最大一致: \\d+%\\(いまの一致 \\d+%\\)。/.test(document.getElementById("best-match").textContent)`, "最大一致の行", 8000).catch(() => {});
+  const bmText = await text("#best-match"), bmNums = await text("#numbers-text");
+  const bmPct = /^ガイドとの最大一致: (\d+)%\(いまの一致 (\d+)%\)。(.+)$/.exec(bmText);
+  check("S1e 手が映っている時、『ガイドとの最大一致: ○%(いまの一致 ○%)。…』の1行が出る(最大は、いまの一致以上)。数字の欄にも、bestMatch が出る", !!bmPct && Number(bmPct[1]) >= Number(bmPct[2]) && /"bestMatch": \{/.test(bmNums) && /"evals": \d+/.test(bmNums), bmText + " / " + bmNums.slice(0, 160));
   await setHand({ hand: "left", facing: "palm", scale: 0.8, curl: 1 });   // また、左手が映ったら、左手から
   await waitFor(`document.querySelectorAll("#step-badges .badge")[0].classList.contains("current")`, "左手から始める", 8000).catch(() => {});
   check("S1c また左手が映ると、左手のひらが『次』に戻る(まだ1枚も撮っていない間は、映った手から、始める)", (await stepClass(0)) === "current" && /左手が、先に映ったので、左手から始めます/.test(await text("#seq-note")), await text("#seq-note"));

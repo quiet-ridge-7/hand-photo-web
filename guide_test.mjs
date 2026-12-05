@@ -3,7 +3,7 @@
 //   本物の手では、ありません。手のひら / 甲の判定の向きは、実機で、確かめた(逆に出たので、RAW_FRAME を false にした)。
 import assert from "node:assert/strict";
 import { T, LM, bbox, insideFrame, handSize, centerOffset, facingOf, flatness, fingerShape, motionScore, pointsOf,
-  meanLuma, toGray, sharpness, makeGuide, guideMatch, silhouetteMask, maskIoU, alignHand, patchCenters, combineMeasures, fingertipRects, nailCropMatrix, NAIL_BOX, checkList, evaluate, holdProgress, STEPS, nextStep, stepHelp, stepFileName, nailFileName, stepHold, sharpOk, GUIDE_TILT_DEG, silDisks, SIL_BULGE, SIL, PALM_POLY } from "./guide.mjs";
+  meanLuma, toGray, sharpness, makeGuide, guideMatch, silhouetteMask, maskIoU, alignHand, patchCenters, combineMeasures, fingertipRects, nailCropMatrix, NAIL_BOX, checkList, evaluate, holdProgress, STEPS, nextStep, stepHelp, stepFileName, nailFileName, stepHold, sharpOk, GUIDE_TILT_DEG, silDisks, SIL_BULGE, SIL, PALM_POLY, bestGuideMatch, bestMatchText, moveHand, smoothMatch, BEST } from "./guide.mjs";
 import { FRAME, PORTRAIT, makeHand } from "./test_hands.mjs";
 
 const failures = [];
@@ -448,6 +448,76 @@ test("止まっている時間: 崩れたら、数え直し。holdMs 続けば�
   r = holdProgress(r, true, 2000);
   r = holdProgress(r, true, 2000 + T.holdMs); assert.ok(r.ready && r.progress === 1);
 });
+
+// ---- ガイドとの最大一致(平行移動と回転で、いちばん高い一致) ----
+{
+  const G = makeGuide(FRAME, { hand: "right", facing: "palm", tilt: 0 });   // 傾き 0 のガイド
+  const GP = makeGuide(PORTRAIT, { hand: "left", facing: "palm", tilt: GUIDE_TILT_DEG });
+  const copy = (g) => g.lm.map((q) => ({ ...q }));
+  const near = (a, b, tol) => Math.abs(a - b) <= tol;
+  test("最大一致: ガイドと同じ手は、最大がほぼ 100%、移動と回転は 0", () => {
+    const r = bestGuideMatch(copy(G), G, FRAME);
+    assert.ok(r.best > 0.99 && r.overlap > 0.99, "best " + r.best);
+    assert.ok(near(r.dx, 0, 0.011) && near(r.dy, 0, 0.011) && near(r.deg, 0, 2.1), JSON.stringify(r));
+  });
+  test("最大一致: ずらして回した同じ手(右へ0.05、下へ0.03、時計回りに10度)は、そのままでは低いが、最大は 90% 以上で、動かす量を取り戻す", () => {
+    const live = moveHand(G.lm, FRAME, { dx: 0.05, dy: 0.03, deg: 10 });
+    const r = bestGuideMatch(live, G, FRAME);
+    assert.ok(r.overlap < r.best - 0.15, "overlap " + r.overlap + " best " + r.best);
+    assert.ok(r.best > 0.9, "best " + r.best);
+    assert.ok(near(r.dx, -0.05, 0.02) && near(r.dy, -0.03, 0.02) && near(r.deg, -10, 3), JSON.stringify(r));
+  });
+  test("最大一致: 縦長の映像でも、同じ(左手・傾いたガイド。左へ0.04、上へ0.05、反時計回りに15度)", () => {
+    const live = moveHand(GP.lm, PORTRAIT, { dx: -0.04, dy: -0.05, deg: -15 });
+    const r = bestGuideMatch(live, GP, PORTRAIT);
+    assert.ok(r.best > 0.9 && r.overlap < r.best - 0.1, JSON.stringify(r));
+    assert.ok(near(r.dx, 0.04, 0.02) && near(r.dy, 0.05, 0.02) && near(r.deg, 15, 3), JSON.stringify(r));
+  });
+  test("最大一致: 形が違う手(中指を曲げる、傾ける)は、ずらして回した同じ手より、最大が低い", () => {
+    const same = bestGuideMatch(moveHand(G.lm, FRAME, { dx: 0.04, dy: -0.02, deg: -8 }), G, FRAME);
+    const curled = bestGuideMatch(makeHand({ hand: "right", facing: "palm", scale: 0.8, curl: 1, frame: FRAME }).lm, G, FRAME);
+    const tilted = bestGuideMatch(makeHand({ hand: "right", facing: "palm", scale: 0.8, tilt: 0.6, frame: FRAME }).lm, G, FRAME);
+    assert.ok(curled.best < same.best - 0.05 && tilted.best < same.best - 0.05, [same.best, curled.best, tilted.best].map((v) => v.toFixed(2)).join(" "));
+  });
+  test("最大一致: どんな手でも、最大は、そのままの一致以上。移動と回転は、範囲の中", () => {
+    for (const o of [{}, { cx: 0.4, cy: 0.55 }, { rot: 12, cx: 0.55 }, { spread: 4, scale: 0.7 }, { curl: 2 }, { rot: -20, cy: 0.45, tilt: 0.8 }]) {
+      const hand = makeHand({ hand: "right", facing: "palm", scale: 0.8, ...o, frame: FRAME });
+      const r = bestGuideMatch(hand.lm, G, FRAME);
+      assert.ok(r.best >= r.overlap - 1e-9 && r.best <= 1, JSON.stringify(o) + " " + JSON.stringify(r));
+      assert.ok(Math.abs(r.dx) <= BEST.range + 1e-9 && Math.abs(r.dy) <= BEST.range + 1e-9 && Math.abs(r.deg) <= BEST.maxDeg + 1e-9, JSON.stringify(r));
+    }
+  });
+  test("最大一致: 範囲より遠くにずれた手(0.4)は、範囲の端までしか、動かさない(別の指に合わせない)", () => {
+    const r = bestGuideMatch(moveHand(G.lm, FRAME, { dx: 0.4 }), G, FRAME);
+    assert.ok(r.best < 0.9 && Math.abs(r.dx) <= BEST.range + 1e-9, JSON.stringify(r));
+  });
+  test("最大一致: 手かガイドが無ければ null。点が21個に足りなくても null", () => {
+    assert.equal(bestGuideMatch(null, G, FRAME), null);
+    assert.equal(bestGuideMatch(copy(G), null, FRAME), null);
+    assert.equal(bestGuideMatch(copy(G).slice(0, 10), G, FRAME), null);
+  });
+  test("最大一致: 1回の時間(横長・縦長)。 探す回数は、上限以内", () => {
+    const run = (g, frame, lm) => { const t0 = performance.now(); let evals = 0; for (let i = 0; i < 20; i++) evals = Math.max(evals, bestGuideMatch(lm, g, frame).evals); return { ms: (performance.now() - t0) / 20, evals }; };
+    const a = run(G, FRAME, moveHand(G.lm, FRAME, { dx: 0.05, dy: 0.03, deg: 10 })), b = run(GP, PORTRAIT, moveHand(GP.lm, PORTRAIT, { dx: -0.04, dy: -0.05, deg: -15 }));
+    console.log("   (参考) 1回の時間: 横長 " + a.ms.toFixed(1) + " ms(地図 " + a.evals + " 回)、縦長 " + b.ms.toFixed(1) + " ms(地図 " + b.evals + " 回)");
+    assert.ok(a.evals <= BEST.maxEval + 12 && b.evals <= BEST.maxEval + 12, "探す回数 " + a.evals + " / " + b.evals);
+    assert.ok(a.ms < 80 && b.ms < 120, "時間 " + a.ms + " / " + b.ms);
+  });
+  test("最大一致の表示の文: 向きの言葉。前面カメラ(鏡)では、左右と回す向きが逆。ほぼ合っている時の文。無い時は —", () => {
+    const res = { best: 0.784, overlap: 0.516, dx: 0.12, dy: -0.03, deg: 8 };
+    assert.equal(bestMatchText(res, false), "ガイドとの最大一致: 78%(いまの一致 52%)。右へ 12%、上へ 3%、時計回りに 8度");
+    assert.equal(bestMatchText(res, true), "ガイドとの最大一致: 78%(いまの一致 52%)。左へ 12%、上へ 3%、反時計回りに 8度");
+    assert.equal(bestMatchText({ best: 0.95, overlap: 0.94, dx: 0.004, dy: -0.002, deg: 0.4 }), "ガイドとの最大一致: 95%(いまの一致 94%)。位置と向きは、ほぼ合っています");
+    assert.equal(bestMatchText(null), "ガイドとの最大一致: —");
+  });
+  test("最大一致のなめらか化: 前の値と、半分ずつ混ぜる。前が無ければ、そのまま。無ければ null", () => {
+    const a = { best: 0.6, overlap: 0.4, dx: 0.1, dy: 0, deg: 10 }, b = { best: 0.8, overlap: 0.6, dx: 0.0, dy: 0.1, deg: 0 };
+    const m = smoothMatch(a, b);
+    assert.ok(near(m.best, 0.7, 1e-9) && near(m.dx, 0.05, 1e-9) && near(m.dy, 0.05, 1e-9) && near(m.deg, 5, 1e-9));
+    assert.deepEqual(smoothMatch(null, b), b);
+    assert.equal(smoothMatch(a, null), null);
+  });
+}
 
 console.log(failures.length === 0 ? "\nguide_test: すべて通りました" : "\nguide_test: 失敗 " + failures.length + " 件: " + failures.join(" / "));
 process.exit(failures.length === 0 ? 0 : 1);
