@@ -4,16 +4,21 @@
 import { createHandLandmarker } from "./hand_setup.mjs";
 import { T, evaluate, facingOf, VERSION, holdProgress, stepHold, motionScore, pointsOf, meanLuma, toGray, sharpness, patchCenters, combineMeasures, makeGuide, GUIDE_TILT_DEG, bestGuideMatch, smoothMatch, bestMatchText, bestMoveText, fingertipRects, nailCropMatrix, SIL, SIL_BONES, PALM_POLY, silDisks, STEPS, nextStep, stepHelp, stepFileName, nailFileName } from "./guide.mjs";
 
-const APP_VERSION = "v51";   // guide.mjs の VERSION と、同じ値(違えば、古いファイルが、混ざっている)
+const APP_VERSION = "v52";   // guide.mjs の VERSION と、同じ値(違えば、古いファイルが、混ざっている)
 
 const $ = (id) => document.getElementById(id);
 const video = $("video");
 const overlay = $("overlay");
 const octx = overlay.getContext("2d");
+const view = $("view");   // 映像を、描いて見せる板(v52)
+const vctx = view.getContext("2d");
 const stage = $("stage");
 
 // 4つの撮影は、いつも、オン。 アドレスの末尾に ?capture=0 を付けて開くと、自動の撮影も、「撮影」ボタンも、オフ(試験用)
 const params = new URLSearchParams(window.location.search);
+// 映像の見せ方(v52): 標準は、画面の板(canvas)に、描いて見せる。 アドレスの末尾に ?view=video を付けると、今までの <video> の表示
+const VIEW_CANVAS = params.get("view") !== "video";
+stage.classList.toggle("viewcanvas", VIEW_CANVAS);
 const SEQ_CAPTURE = params.get("capture") !== "0";
 const GUIDE_TILT = params.has("tilt") && Number.isFinite(Number(params.get("tilt"))) ? Number(params.get("tilt")) : GUIDE_TILT_DEG;   // ガイドの傾き(度)。 試験用に、?tilt=0 で、傾けない
 const COOLDOWN_MS = 2000;   // 1つ撮った後、次を、撮り始めるまでの、間
@@ -222,8 +227,10 @@ async function startCamera({ reattach = true } = {}) {
   video.srcObject = stream;
   const mirror = state.facingMode === "user";   // 前面カメラは、鏡のように、映す
   video.classList.toggle("mirror", mirror);
+  view.classList.toggle("mirror", mirror);
   overlay.classList.toggle("mirror", mirror);
   video.play().catch(() => {});   // 再生の答えを、待たない(iPhone で、答えが、来ない時にも、状態が、進むように)
+  armView();
   window.__camStarts = (window.__camStarts || 0) + 1;   // 試験・確認用: カメラを、付けた回数
   setStatus("カメラが映っています");
 }
@@ -323,7 +330,7 @@ const layoutState = { key: "", tick: 0 };
 function clearLayout() {
   layoutState.key = "";
   stage.style.removeProperty("height");
-  for (const el of [video, overlay]) for (const p of ["position", "left", "top", "width", "height", "max-height"]) el.style.removeProperty(p);
+  for (const el of [video, view, overlay]) for (const p of ["position", "left", "top", "width", "height", "max-height"]) el.style.removeProperty(p);
 }
 function layoutVideo() {
   const vw = video.videoWidth, vh = video.videoHeight;
@@ -334,12 +341,13 @@ function layoutVideo() {
   const ar = vw / vh;
   const H = Math.max(40, Math.min(availW / ar, maxH)), W = H * ar;
   const key = [availW, Math.round(H), Math.round(W)].join();
-  const r = video.getBoundingClientRect();
+  const shown = VIEW_CANVAS ? view : video;   // 画面に見せている物(板か、<video> か)
+  const r = shown.getBoundingClientRect();
   const actualOk = Math.abs(r.width - W) < 1.5 && Math.abs(r.height - H) < 1.5;   // 実際の大きさが、期待どおりか(ずれていたら、指定し直す)
   if (key === layoutState.key && actualOk) return;
   layoutState.key = key;
   stage.style.height = H + 6 + "px";   // 枠線(上下 3px ずつ)の分を足す
-  for (const el of [video, overlay]) {
+  for (const el of [shown, overlay]) {
     el.style.position = "absolute";
     el.style.left = (availW - W) / 2 + "px";
     el.style.top = "0px";
@@ -352,9 +360,31 @@ for (const evName of ["loadedmetadata", "resize", "playing"]) video.addEventList
 window.addEventListener("resize", layoutVideo);
 window.addEventListener("orientationchange", () => { setTimeout(layoutVideo, 300); setTimeout(layoutVideo, 1000); });
 
+// ---- 映像を、画面の板に、描く(v52) ----
+//   <video> の絵が、小さく出る不具合(iPhone)の対策: 映像を、ガイドと同じ大きさ・同じ位置の板(#view)に、こちらで、描いて見せる。
+//   手の検出と、写真の保存は、これまで通り、<video> から行う。 描くのは、カメラの新しいコマごと(手の検出より、速く動くので、映像は、なめらか)。
+let viewArmed = false, viewAt = 0, drawMsAvg = 0;
+function drawView() {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (!VIEW_CANVAS || !vw || !vh || video.readyState < 2) return;
+  if (view.width !== vw || view.height !== vh) { view.width = vw; view.height = vh; }
+  const t0 = performance.now();
+  vctx.drawImage(video, 0, 0, vw, vh);
+  viewAt = t0;
+  drawMsAvg += 0.1 * (performance.now() - t0 - drawMsAvg);
+  window.__viewDraws = (window.__viewDraws || 0) + 1;   // 試験・確認用: 描いた回数
+}
+function armView() {
+  if (!VIEW_CANVAS || viewArmed) return;
+  viewArmed = true;
+  const next = () => { viewArmed = false; drawView(); armView(); };
+  if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(next); else requestAnimationFrame(next);
+}
+
 // ---- 毎コマの処理 ----
 function loop() {
   requestAnimationFrame(loop);
+  if (VIEW_CANVAS) { armView(); if (performance.now() - viewAt > 300) drawView(); }   // 新しいコマの知らせが、止まっても、板が、止まらないように、見張る
   if (++layoutState.tick % 6 === 0) layoutVideo();   // 映像の大きさを、確かめる(ずれていたら、直す)
   maybeReattach(performance.now());   // 起動の直後などに、カメラを、1回、付け直す
   if (!state.landmarker || video.readyState < 2 || !video.videoWidth) return;
@@ -472,7 +502,7 @@ function loop() {
     else $("seen").textContent = "いま見えている手: (なし)";
   }
   const bm = state.bestMatch ? { best: Math.round(state.bestMatch.best * 100), overlap: Math.round(state.bestMatch.overlap * 100), moveXPct: Math.round(state.bestMatch.dx * 100), moveYPct: Math.round(state.bestMatch.dy * 100), deg: Math.round(state.bestMatch.deg), ms: Math.round(state.bestMatch.ms * 10) / 10, evals: state.bestMatch.evals } : null;   // 映像の元の向き(右・下が +)。ms: 1回の計算の時間
-  if (state.frameCount % 5 === 0) $("numbers-text").textContent = lm ? JSON.stringify({ ...r.numbers, bestMatch: bm, sharpPatches: state.sharps, sharpBestIn1s: state.hs.bestSharp == null ? null : Math.round(state.hs.bestSharp) }, null, 1) : "(手が、映っていません) 明るさ: " + (r.numbers.bright ?? "-");
+  if (state.frameCount % 5 === 0) $("numbers-text").textContent = lm ? JSON.stringify({ ...r.numbers, view: VIEW_CANVAS ? "canvas" : "video", drawMs: VIEW_CANVAS ? Math.round(drawMsAvg * 10) / 10 : null, bestMatch: bm, sharpPatches: state.sharps, sharpBestIn1s: state.hs.bestSharp == null ? null : Math.round(state.hs.bestSharp) }, null, 1) : "(手が、映っていません) 明るさ: " + (r.numbers.bright ?? "-");
   if (state.hs.shoot && step && SEQ_CAPTURE) captureStep("auto");
 }
 

@@ -8,7 +8,12 @@ h1 { margin: 0 0 4px; font-size: 1.5rem; }
 #stage { position: relative; width: 100%; background: #000; border-radius: 12px; overflow: hidden; border: 3px solid var(--warn); }
 #stage.ok { border-color: var(--ok); }
 #video { display: block; width: 100%; height: auto; max-height: 70vh; object-fit: contain; background: #000; }
-#video.mirror, #overlay.mirror { transform: scaleX(-1); }
+#video.mirror, #view.mirror, #overlay.mirror { transform: scaleX(-1); }
+/* v52: 映像は、<video> ではなく、画面の板(canvas #view)に、描いて見せる(iPhone で、<video> の絵だけが、小さく出る不具合の対策)。 <video> は、見えない小さな箱にして、裏で動かす(display:none は、使わない。止まる恐れが、あるため)。 ?view=video で、今までの見せ方 */
+#view { display: none; }
+#stage.viewcanvas { min-height: 160px; }
+#stage.viewcanvas #view { display: block; position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; background: #000; }
+#stage.viewcanvas #video { position: absolute; left: 0; top: 0; width: 2px; height: 2px; max-height: none; opacity: 0; pointer-events: none; }
 #overlay { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 #guide { position: absolute; left: 8px; right: 8px; bottom: 8px; background: rgba(15, 23, 42, 0.85); color: #fff; border-radius: 10px; padding: 10px 12px; font-size: 1.1rem; font-weight: 600; text-align: center; }
 #stage.ok #guide { background: rgba(20, 100, 70, 0.9); }

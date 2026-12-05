@@ -183,7 +183,7 @@ try {
   await waitFor(`/^ガイドとの最大一致: \\d+%\\(いまの一致 \\d+%\\)。/.test(document.getElementById("best-match").textContent)`, "最大一致の行", 8000).catch(() => {});
   const bmText = await text("#best-match"), bmNums = await text("#numbers-text");
   const bmPct = /^ガイドとの最大一致: (\d+)%\(いまの一致 (\d+)%\)。(.+)$/.exec(bmText);
-  check("S1e 手が映っている時、『ガイドとの最大一致: ○%(いまの一致 ○%)。…』の1行が出る(最大は、いまの一致以上)。数字の欄にも、bestMatch が出る", !!bmPct && Number(bmPct[1]) >= Number(bmPct[2]) && /"bestMatch": \{/.test(bmNums) && /"evals": \d+/.test(bmNums), bmText + " / " + bmNums.slice(0, 160));
+  check("S1e 手が映っている時、『ガイドとの最大一致: ○%(いまの一致 ○%)。…』の1行が出る(最大は、いまの一致以上)。数字の欄にも、bestMatch が出る", !!bmPct && Number(bmPct[1]) >= Number(bmPct[2]) && /"bestMatch": \{/.test(bmNums) && /"evals": \d+/.test(bmNums) && /"view": "canvas"/.test(bmNums) && /"drawMs": \d/.test(bmNums), bmText + " / " + bmNums.slice(0, 160));
   await setHand({ hand: "left", facing: "palm", scale: 0.8, curl: 1 });   // また、左手が映ったら、左手から
   await waitFor(`document.querySelectorAll("#step-badges .badge")[0].classList.contains("current")`, "左手から始める", 8000).catch(() => {});
   check("S1c また左手が映ると、左手のひらが『次』に戻る(まだ1枚も撮っていない間は、映った手から、始める)", (await stepClass(0)) === "current" && /左手が、先に映ったので、左手から始めます/.test(await text("#seq-note")), await text("#seq-note"));
@@ -335,7 +335,7 @@ try {
   check("K2 画質の指定が通らなくても(1回目が失敗)、指定を、ゆるめて、やり直し、カメラが映る(2回目は、画質の指定なし・向きだけ)", /カメラが映っています/.test(await text("#status")) && gumCalls.length >= 2 && !/width/.test(gumCalls[1]), JSON.stringify(gumCalls));
 
   // ---- 映像の大きさ(スマホで、ときどき、映像だけが、小さく出る不具合の対策): こちらで、計算して、決める ----
-  const boxInfo = () => ev(`(() => { const st = document.getElementById("stage"), v = document.getElementById("video"), o = document.getElementById("overlay"); const vr = v.getBoundingClientRect(), or = o.getBoundingClientRect(); const availW = st.clientWidth, maxH = window.innerHeight * (window.matchMedia("(min-width: 900px)").matches ? 0.8 : 0.7); const ar = v.videoWidth / v.videoHeight; const H = Math.min(availW / ar, maxH), W = H * ar; return { vw: v.videoWidth, vh: v.videoHeight, v: [vr.left, vr.top, vr.width, vr.height].map(Math.round), o: [or.left, or.top, or.width, or.height].map(Math.round), want: [Math.round(W), Math.round(H)], availW, stageH: st.clientHeight, maxH: Math.round(maxH) }; })()`);
+  const boxInfo = () => ev(`(() => { const st = document.getElementById("stage"), v = document.getElementById("video"), vw0 = document.getElementById("view"), s = getComputedStyle(vw0).display !== "none" ? vw0 : v, o = document.getElementById("overlay"); const vr = s.getBoundingClientRect(), or = o.getBoundingClientRect(); const availW = st.clientWidth, maxH = window.innerHeight * (window.matchMedia("(min-width: 900px)").matches ? 0.8 : 0.7); const ar = v.videoWidth / v.videoHeight; const H = Math.min(availW / ar, maxH), W = H * ar; return { vw: v.videoWidth, vh: v.videoHeight, v: [vr.left, vr.top, vr.width, vr.height].map(Math.round), o: [or.left, or.top, or.width, or.height].map(Math.round), want: [Math.round(W), Math.round(H)], availW, stageH: st.clientHeight, maxH: Math.round(maxH) }; })()`);
   await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await load("?gum=portrait");
   await waitFor(`document.getElementById("video").videoWidth > 0 && /カメラが映っています/.test(document.getElementById("status").textContent)`, "縦長の映像", 15000).catch(() => {});
@@ -345,7 +345,7 @@ try {
   check("L1 縦持ちのスマホ(390 × 844)に、縦長(9:16)の映像: 映像は、期待の大きさ(高さ = 画面の 70%、幅 = 高さ × 9/16)で、出る。小さくならない", bp.vw === 360 && bp.vh === 640 && Math.abs(bp.v[2] - bp.want[0]) <= 2 && Math.abs(bp.v[3] - bp.want[1]) <= 2 && bp.want[1] === bp.maxH, JSON.stringify(bp));
   check("L2 ガイドや手の点を描く絵(オーバーレイ)は、映像と、同じ位置・同じ大きさ。映像の枠の高さは、映像の高さと同じ(余白が、上下に、出ない)", JSON.stringify(bp.o) === JSON.stringify(bp.v) && Math.abs(bp.stageH - bp.want[1]) <= 2, JSON.stringify(bp));
   // 不具合の再現: 映像の大きさを、外から、小さく、書き換える(iPhone で、起きる状態) → 自分で、直す
-  await ev(`(() => { const v = document.getElementById("video"); v.style.width = "40px"; v.style.height = "30px"; v.style.left = "5px"; return true; })()`);
+  await ev(`(() => { const w0 = document.getElementById("view"), v = getComputedStyle(w0).display !== "none" ? w0 : document.getElementById("video"); v.style.width = "40px"; v.style.height = "30px"; v.style.left = "5px"; return true; })()`);
   const broken = await boxInfo();
   await sleep(1200);
   const healed = await boxInfo();
@@ -357,6 +357,39 @@ try {
   await sleep(1200);
   const bw = await boxInfo();
   check("L4 PC の横長の画面(1280 × 800)に、横長(4:3)の映像: 期待の大きさ(高さ = 画面の 80% 以内、枠いっぱい)で、出る。映像と、描画の絵は、同じ", Math.abs(bw.v[2] - bw.want[0]) <= 2 && Math.abs(bw.v[3] - bw.want[1]) <= 2 && JSON.stringify(bw.o) === JSON.stringify(bw.v) && bw.v[3] <= bw.maxH + 2, JSON.stringify(bw));
+  await send("Emulation.setDeviceMetricsOverride", { width: 0, height: 0, deviceScaleFactor: 0, mobile: false });
+
+  // ---- 映像を、画面の板(canvas #view)に、描いて見せる(v52。iPhone で、<video> の絵だけが小さく出る不具合の対策) ----
+  await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+  await load("?fake=1&tilt=0");
+  await waitFor(`document.getElementById("video").videoWidth > 0 && window.__viewDraws > 8`, "板に、映像を描く", 20000).catch(() => {});
+  await sleep(500);
+  // 偽のカメラは、細かい市松模様(振れ幅は、コマごとに、40、1、32、1…)。 板が、映像のコマを、描き続けていれば、模様の強さ(ばらつき)が、コマに合わせて、変わる
+  const samples = await ev(`(async () => { const c = document.getElementById("view"), ctx = c.getContext("2d"), out = []; for (let k = 0; k < 30; k++) { const d = ctx.getImageData(0, 0, c.width, c.height).data; let n = 0, s = 0, s2 = 0, nb = 0; for (let y = 0; y < c.height; y += 3) for (let x = 0; x < c.width; x += 3) { const i = (y * c.width + x) * 4, l = 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2]; n++; s += l; s2 += l * l; if (l > 10) nb++; } const m = s / n; out.push({ mean: Math.round(m), sd: Math.round(Math.sqrt(Math.max(0, s2 / n - m * m))), nb: Math.round((100 * nb) / n) }); await new Promise((r) => setTimeout(r, 47)); } return out; })()`);
+  const sds = samples.map((q) => q.sd);
+  const vinfo = await ev(`(() => {
+    const v = document.getElementById("video"), c = document.getElementById("view"), o = document.getElementById("overlay"), st = document.getElementById("stage");
+    const cr = c.getBoundingClientRect(), or = o.getBoundingClientRect(), vr = v.getBoundingClientRect(), vs = getComputedStyle(v);
+    return { cw: c.width, ch: c.height, vw: v.videoWidth, vh: v.videoHeight, cls: st.classList.contains("viewcanvas"), cdisp: getComputedStyle(c).display, same: [cr.left, cr.top, cr.width, cr.height].map(Math.round).join() === [or.left, or.top, or.width, or.height].map(Math.round).join(), vbox: [Math.round(vr.width), Math.round(vr.height)], vop: vs.opacity, vdisp: vs.display, mirror: [v.classList.contains("mirror"), c.classList.contains("mirror"), o.classList.contains("mirror")] };
+  })()`);
+  check("V1 映像は、画面の板(#view)に、描かれている。黒ではなく(明るさが中くらい)、市松模様が、見える(模様の強さが、コマに合わせて、変わる: 強いコマと、弱いコマが、混ざる)", samples.every((q) => q.nb > 90 && q.mean > 100 && q.mean < 160) && Math.max(...sds) >= 20 && Math.min(...sds) <= 5, JSON.stringify(sds));
+  check("V2 板は、映像と同じ大きさ(縦横の画素)で、ガイドの絵(オーバーレイ)と、同じ位置・同じ大きさ。<video> は、見えない小さな箱(透明、2px)で、display:none ではない", vinfo.cw === vinfo.vw && vinfo.ch === vinfo.vh && vinfo.cls && vinfo.cdisp === "block" && vinfo.same && vinfo.vbox[0] <= 2 && vinfo.vop === "0" && vinfo.vdisp !== "none", JSON.stringify(vinfo));
+  check("V3 鏡の向き(前面カメラ): <video>・板・オーバーレイの、3つが、そろっている(PC は前面なので、鏡)", vinfo.mirror[0] === vinfo.mirror[1] && vinfo.mirror[1] === vinfo.mirror[2] && vinfo.mirror[1] === true, JSON.stringify(vinfo.mirror));
+  const t1 = await ev(`({ t: document.getElementById("video").currentTime, n: window.__viewDraws })`);
+  await sleep(600);
+  const t2 = await ev(`({ t: document.getElementById("video").currentTime, n: window.__viewDraws, paused: document.getElementById("video").paused })`);
+  check("V4 見えない <video> が、止まらずに、動き続けている(時間が動き〔偽のカメラは、0.33秒で、1周〕、板への描き込みも、続く)", t2.t !== t1.t && !t2.paused && t2.n - t1.n >= 5, JSON.stringify([t1, t2]));
+  await ev(`document.getElementById("flip").click(); true`);
+  await waitFor(`window.__camStarts >= 3 && document.getElementById("video").videoWidth > 0`, "切り替えて、映像", 15000).catch(() => {});
+  await sleep(600);
+  const mir2 = await ev(`[document.getElementById("video").classList.contains("mirror"), document.getElementById("view").classList.contains("mirror"), document.getElementById("overlay").classList.contains("mirror")]`);
+  const n3 = await ev(`window.__viewDraws`); await sleep(500); const n4 = await ev(`window.__viewDraws`);
+  check("V5 「カメラを切り替える」の後(背面): 鏡は、3つとも、外れる。板への描き込みは、続く", mir2.every((m) => m === false) && n4 - n3 >= 3, JSON.stringify([mir2, n3, n4]));
+  await load("?fake=1&tilt=0&view=video");
+  await waitFor(`document.getElementById("video").videoWidth > 0`, "今までの見せ方の映像", 15000).catch(() => {});
+  await sleep(1500);
+  const old = await ev(`(() => { const v = document.getElementById("video"), c = document.getElementById("view"), st = document.getElementById("stage"), vr = v.getBoundingClientRect(); return { cls: st.classList.contains("viewcanvas"), cdisp: getComputedStyle(c).display, vw: Math.round(vr.width), vop: getComputedStyle(v).opacity, draws: window.__viewDraws || 0 }; })()`);
+  check("V6 ?view=video では、今までの見せ方(<video> が見える。板は出ない。板には、描かない)", !old.cls && old.cdisp === "none" && old.vw > 200 && old.vop === "1" && old.draws === 0, JSON.stringify(old));
   await send("Emulation.setDeviceMetricsOverride", { width: 0, height: 0, deviceScaleFactor: 0, mobile: false });
 
   // ---- カメラの付け直し(起動の直後に、映像の絵だけが小さく出ることがある対策) ----
