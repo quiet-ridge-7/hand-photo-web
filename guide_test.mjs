@@ -3,7 +3,7 @@
 //   本物の手では、ありません。手のひら / 甲の判定の向きは、実機で、確かめた(逆に出たので、RAW_FRAME を false にした)。
 import assert from "node:assert/strict";
 import { T, LM, bbox, insideFrame, handSize, centerOffset, facingOf, flatness, fingerShape, motionScore, pointsOf,
-  meanLuma, toGray, sharpness, makeGuide, guideMatch, silhouetteMask, maskIoU, alignHand, patchCenters, combineMeasures, fingertipRects, nailCropMatrix, NAIL_BOX, checkList, evaluate, holdProgress, STEPS, nextStep, stepHelp, stepFileName, nailFileName, stepHold, sharpOk, GUIDE_TILT_DEG, silDisks, SIL_BULGE, SIL, PALM_POLY, bestGuideMatch, bestMatchText, moveHand, smoothMatch, BEST } from "./guide.mjs";
+  meanLuma, toGray, sharpness, makeGuide, guideMatch, silhouetteMask, maskIoU, alignHand, patchCenters, combineMeasures, fingertipRects, nailCropMatrix, NAIL_BOX, checkList, evaluate, holdProgress, STEPS, nextStep, stepHelp, stepFileName, nailFileName, stepHold, sharpOk, GUIDE_TILT_DEG, silDisks, SIL_BULGE, SIL, PALM_POLY, bestGuideMatch, bestMatchText, bestMoveText, moveHand, smoothMatch, BEST } from "./guide.mjs";
 import { FRAME, PORTRAIT, makeHand } from "./test_hands.mjs";
 
 const failures = [];
@@ -213,7 +213,7 @@ test("ガイドとの一致: 手の甲のガイドに、手のひらの手を重
   assert.equal(maskIoU(null, gb.sil), null);
 });
 
-test("ガイドに重なっている: 一致(そのまま)が 50% 未満だと、条件が、そろわない。ガイドの文が、出る。50% 以上で、そろう。渡さない時(試験など)は、判定しない", () => {
+test("ガイドの形に合っている: 最大一致が 60% 未満だと、条件が、そろわない。ガイドの文が、出る。60% 以上で、そろう。渡さない時(試験など)は、判定しない", () => {
   const hand = makeHand({ hand: "right", facing: "palm" });
   const at = (o) => run("palm", hand, o);
   const low = at({ guideOverlap: 0.21 });
@@ -223,7 +223,31 @@ test("ガイドに重なっている: 一致(そのまま)が 50% 未満だと�
   assert.ok(checkList("palm").some((c) => c.id === "guide") && checkList("back").some((c) => c.id === "guide"));
   assert.equal(checkList("palm", "right").length, checkList("palm").length + 1);
 });
-test("ガイドに重なっている: 順番は、指の重なりの後、明るさの前。近さが先(近さの文が、先に出る)。撮る手の確認は、もっと先", () => {
+test("ガイドの形に合っている: ずれている時の案内に、動かす向き(guideHint)が付く。通る時や、渡さない時は、付かない", () => {
+  const hand = makeHand({ hand: "right", facing: "palm" });
+  assert.equal(run("palm", hand, { guideOverlap: 0.2, guideHint: "右へ 12%、時計回りに 8度" }).guide, "手を、ガイドの形に、重ねてください(右へ 12%、時計回りに 8度)");
+  assert.equal(run("palm", hand, { guideOverlap: 0.2 }).guide, "手を、ガイドの形に、重ねてください");
+  assert.equal(run("palm", hand, { guideOverlap: 0.2, guideHint: "" }).guide, "手を、ガイドの形に、重ねてください");
+  assert.ok(run("palm", hand, { guideOverlap: 0.9, guideHint: "右へ 12%" }).allOk);
+  assert.equal(checkList("palm").find((c) => c.id === "guide").label, "ガイドの形に合っている");
+});
+test("最大一致を基準にする: 回した同じ手は、最大一致で条件がそろうが、「そのまま」ではそろわない。傾けた手は、最大でも、そろわない", () => {
+  const G = makeGuide(FRAME, { hand: "right", facing: "palm", tilt: 0 });
+  const rotated = makeHand({ hand: "right", facing: "palm", scale: 0.8, rot: 25 }), tilted = makeHand({ hand: "right", facing: "palm", scale: 0.8, tilt: 0.6 });
+  const r = bestGuideMatch(rotated.lm, G, FRAME), t = bestGuideMatch(tilted.lm, G, FRAME);
+  assert.ok(r.best >= T.guideOverlap && r.overlap < T.guideOverlap, JSON.stringify(r));
+  assert.ok(run("palm", rotated, { guideOverlap: r.best }).checks.find((c) => c.id === "guide").ok && !run("palm", rotated, { guideOverlap: r.overlap }).checks.find((c) => c.id === "guide").ok);
+  assert.ok(t.best < T.guideOverlap, JSON.stringify(t));
+  assert.ok(!run("palm", tilted, { guideOverlap: t.best }).checks.find((c) => c.id === "guide").ok);
+});
+test("動かす向きの文(bestMoveText): 向きの言葉。鏡(前面カメラ)では、左右と回す向きが逆。ほぼ合っている時と、無い時は、空の文字", () => {
+  const res = { best: 0.4, overlap: 0.3, dx: 0.12, dy: -0.03, deg: 8 };
+  assert.equal(bestMoveText(res, false), "右へ 12%、上へ 3%、時計回りに 8度");
+  assert.equal(bestMoveText(res, true), "左へ 12%、上へ 3%、反時計回りに 8度");
+  assert.equal(bestMoveText({ best: 0.95, overlap: 0.94, dx: 0.004, dy: -0.002, deg: 0.4 }), "");
+  assert.equal(bestMoveText(null), "");
+});
+test("ガイドの形に合っている: 順番は、指の重なりの後、明るさの前。近さが先(近さの文が、先に出る)。撮る手の確認は、もっと先", () => {
   const ids = checkList("palm", "right").map((c) => c.id);
   assert.ok(ids.indexOf("guide") === ids.indexOf("open") + 1 && ids.indexOf("guide") < ids.indexOf("bright") && ids.indexOf("side") < ids.indexOf("size") && ids.indexOf("size") < ids.indexOf("guide"));
   const far = run("palm", makeHand({ hand: "right", facing: "palm", scale: 0.3 }), { guideOverlap: 0.1 });

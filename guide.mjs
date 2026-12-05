@@ -5,13 +5,13 @@
 
 // ---- しきい値 ----
 // 版(ファイルが、新旧、混ざっていないかを、画面で、確かめるための、印)。 guide.mjs と app.js で、同じ値にする
-export const VERSION = "v49";
+export const VERSION = "v50";
 
 export const T = {
   edge: 0.02,          // 手の点が、画面の端から、この割合より、外にあると、「はみ出している」
   sizeMin: 0.65,       // 手の大きさ(手の枠の、長い方 ÷ 画面の短い辺)。これより小さいと「遠い」
   sizeMax: 1.10,       // これより大きいと「近い」(縦長の画面では、手が、画面の短い辺より、長くなっても、幅の中に、収まる)
-  guideOverlap: 0.50,  // ガイドとの一致した面積(そのまま重ねた時)の、最小。これ以上で、ガイド(うすい形)が緑になり、条件「ガイドに重なっている」が、そろう
+  guideOverlap: 0.60,  // ガイドとの一致した面積の、最小。 v50 から、「最大一致」(位置と回転を、動かして、いちばん高くした値。bestGuideMatch)で見る。 0.50 → 0.60(2026-12-05): 向きの合わない手(逆に傾けた・上下逆)でも、最大が 0.47〜0.50 に、なってしまうため。合った手は、0.73〜1.00(作り物の手)。 これ以上で、ガイド(うすい形)が緑になり、条件「ガイドの形に合っている」が、そろう
   centerTol: 0.25,     // 手の中心が、画面の中心から、この割合(画面の幅・高さに対して)より外れると、「中央に」
   flatMin: 0.45,       // 手のひらの幅 ÷ 高さ。これより小さいと、「傾いている」(カメラに、まっすぐ向けていない)
   extendRatio: 1.12,   // 指が伸びている: (指先〜手首) ÷ (第2関節〜手首) が、これ以上
@@ -290,15 +290,22 @@ export function smoothMatch(prev, now, alpha = 0.5) {
   return { ...now, best: mix(prev.best, now.best), overlap: mix(prev.overlap, now.overlap), dx: mix(prev.dx, now.dx), dy: mix(prev.dy, now.dy), deg: mix(prev.deg, now.deg) };
 }
 
-// 画面に出す1行。 mirror: 前面カメラ(鏡のように映す)。 左右と回す向きは、画面で見た向きに、直す
-export function bestMatchText(res, mirror = false) {
-  if (!res) return "ガイドとの最大一致: —";
+// どう動かせば、合うか(「右へ 12%、上へ 3%、時計回りに 8度」)。ほぼ合っている時は、空の文字。 mirror: 前面カメラ(鏡のように映す)。 左右と回す向きは、画面で見た向きに、直す
+export function bestMoveText(res, mirror = false) {
+  if (!res) return "";
   const pct = (v) => Math.round(v * 100) + "%";
   const sx = mirror ? -res.dx : res.dx, deg = mirror ? -res.deg : res.deg, parts = [];
   if (Math.abs(sx) >= 0.01) parts.push((sx > 0 ? "右へ " : "左へ ") + pct(Math.abs(sx)));
   if (Math.abs(res.dy) >= 0.01) parts.push((res.dy > 0 ? "下へ " : "上へ ") + pct(Math.abs(res.dy)));
   if (Math.abs(deg) >= 1) parts.push((deg > 0 ? "時計回りに " : "反時計回りに ") + Math.round(Math.abs(deg)) + "度");
-  return "ガイドとの最大一致: " + pct(res.best) + "(いまの一致 " + pct(res.overlap) + ")。" + (parts.length ? parts.join("、") : "位置と向きは、ほぼ合っています");
+  return parts.join("、");
+}
+
+// 画面に出す1行
+export function bestMatchText(res, mirror = false) {
+  if (!res) return "ガイドとの最大一致: —";
+  const pct = (v) => Math.round(v * 100) + "%";
+  return "ガイドとの最大一致: " + pct(res.best) + "(いまの一致 " + pct(res.overlap) + ")。" + (bestMoveText(res, mirror) || "位置と向きは、ほぼ合っています");
 }
 
 // 手が、画面の中に、全部、入っているか
@@ -459,7 +466,7 @@ export function checkList(mode, wantHand = null) {
     const side = wantHand ? [{ id: "side", label: wantHand === "right" ? "右手" : "左手" }] : [];   // 撮る手(右 / 左)が、合っているか
     return [...common, ...side, { id: "inside", label: "画面に入っている" }, { id: "size", label: "近さ" }, { id: "center", label: "中央" },
       { id: "facing", label: mode === "palm" ? "手のひら側" : "手の甲側" }, { id: "flat", label: "まっすぐ" },
-      { id: "extend", label: "指が伸びている" }, { id: "open", label: "指が重なっていない" }, { id: "guide", label: "ガイドに重なっている" },
+      { id: "extend", label: "指が伸びている" }, { id: "open", label: "指が重なっていない" }, { id: "guide", label: "ガイドの形に合っている" },
       { id: "bright", label: "明るさ" }, { id: "sharp", label: "ピント" }];
   }
   return common;
@@ -500,7 +507,7 @@ export function stepFileName(step, date) {
   return "hand_" + step.hand + "_" + step.mode + "_" + date.getFullYear() + p2(date.getMonth() + 1) + p2(date.getDate()) + "_" + p2(date.getHours()) + p2(date.getMinutes()) + p2(date.getSeconds()) + ".jpg";
 }
 
-// 判定。 input: { mode, landmarks(21個 | null), label("Left" | "Right"), frame({w, h}), motion(動き), brightness(0〜255 | null), sharp(くっきり度 | null), guideOverlap(ガイドとの一致 0〜1 | 省略), wantHand(撮る手 "right" | "left" | 省略) }
+// 判定。 input: { mode, landmarks(21個 | null), label("Left" | "Right"), frame({w, h}), motion(動き), brightness(0〜255 | null), sharp(くっきり度 | null), guideOverlap(ガイドとの最大一致 0〜1 | 省略), guideHint(どう動かせばよいかの文 | 省略), wantHand(撮る手 "right" | "left" | 省略) }
 //   戻り値: { checks: [{ id, label, ok, msg }], allOk, guide, numbers }
 //   guide: ok でない、最初の項目の、文。全部、そろったら、「そのまま、お待ちください」。
 export function evaluate(input) {
@@ -555,7 +562,7 @@ export function evaluate(input) {
       if (input.guideOverlap != null) {
         numbers.guideOverlap = Math.round(input.guideOverlap * 100);
         ok.guide = input.guideOverlap >= T.guideOverlap;
-        if (!ok.guide) msgs.guide = "手を、ガイドの形に、重ねてください";
+        if (!ok.guide) msgs.guide = "手を、ガイドの形に、重ねてください" + (input.guideHint ? "(" + input.guideHint + ")" : "");
       } else {
         ok.guide = true;
       }

@@ -2,9 +2,9 @@
 //   判定は guide.mjs(画面に依存しない)。映像と写真は、この端末の中だけで、扱う(送信しない)。
 //   手のひら・手の甲を、左手 → 右手の順に、4つ(STEPS)、自動で撮る。
 import { createHandLandmarker } from "./hand_setup.mjs";
-import { T, evaluate, facingOf, VERSION, holdProgress, stepHold, motionScore, pointsOf, meanLuma, toGray, sharpness, patchCenters, combineMeasures, makeGuide, GUIDE_TILT_DEG, guideMatch, bestGuideMatch, smoothMatch, bestMatchText, fingertipRects, nailCropMatrix, SIL, SIL_BONES, PALM_POLY, silDisks, STEPS, nextStep, stepHelp, stepFileName, nailFileName } from "./guide.mjs";
+import { T, evaluate, facingOf, VERSION, holdProgress, stepHold, motionScore, pointsOf, meanLuma, toGray, sharpness, patchCenters, combineMeasures, makeGuide, GUIDE_TILT_DEG, bestGuideMatch, smoothMatch, bestMatchText, bestMoveText, fingertipRects, nailCropMatrix, SIL, SIL_BONES, PALM_POLY, silDisks, STEPS, nextStep, stepHelp, stepFileName, nailFileName } from "./guide.mjs";
 
-const APP_VERSION = "v49";   // guide.mjs の VERSION と、同じ値(違えば、古いファイルが、混ざっている)
+const APP_VERSION = "v50";   // guide.mjs の VERSION と、同じ値(違えば、古いファイルが、混ざっている)
 
 const $ = (id) => document.getElementById(id);
 const video = $("video");
@@ -56,7 +56,7 @@ const state = {
   hold: { since: null, progress: 0, ready: false },
   lastVideoTime: -1,
   frameCount: 0,
-  bestMatch: null,   // ガイドとの最大一致(表示用。6コマに1回、計算)
+  bestMatch: null,   // ガイドとの最大一致(条件と表示に使う。6コマに1回、計算)
   bright: null,
   sharp: null,
   sharps: [],              // 場所ごとの、くっきり度(確認用の数字に、出す)
@@ -410,11 +410,23 @@ function loop() {
   if (step) {   // 手の形のガイド: 次に撮る物(手の左右・手のひら / 甲)の形
     const mirror = state.facingMode === "user";   // 前面カメラは、鏡のように映す(傾きの向きを、画面で見た向きに、合わせる)
     const gk = [vw, vh, step.hand, step.mode, GUIDE_TILT, mirror].join();
-    if (!state.guide || state.guide.key !== gk) state.guide = { key: gk, g: makeGuide(frame, { hand: step.hand, facing: step.mode, tilt: GUIDE_TILT, mirror }) };
+    if (!state.guide || state.guide.key !== gk) { state.guide = { key: gk, g: makeGuide(frame, { hand: step.hand, facing: step.mode, tilt: GUIDE_TILT, mirror }) }; state.bestMatch = null; }   // ガイドが変わったら、最大一致は、計算し直す
     guide = state.guide.g;
   }
-  const gm = guide && lm ? guideMatch(lm, guide, frame, false) : null;   // 一致(そのまま)だけ。ガイドの色(緑 / 白)に使う
-  const evalWith = (sharp) => evaluate({ mode: state.mode, landmarks: lm, label, frame, motion, brightness: state.bright, sharp, wantHand: step ? step.hand : undefined, guideOverlap: gm ? gm.overlap : null });
+  // ガイドとの最大一致(平行移動と回転で、いちばん高い一致)。条件「ガイドの形に合っている」と、ガイドの色(緑 / 白)に使う。
+  //   6コマに1回(手が映った最初のコマと、前の値が古い時も)計算し、前の値と、なめらかにつなぐ。 条件には、最大 0.2 秒前の値を使う
+  const mirrorView = state.facingMode === "user";
+  if (!lm || !guide) {
+    if (state.bestMatch) { state.bestMatch = null; $("best-match").textContent = bestMatchText(null); }
+  } else if (!state.bestMatch || state.frameCount % 6 === 0 || now - state.bestMatch.at > 300) {
+    const t0 = performance.now(), res = bestGuideMatch(lm, guide, frame), ms = performance.now() - t0;
+    const prev = state.bestMatch && now - state.bestMatch.at < 700 ? state.bestMatch : null;   // 途切れていなければ、前の値と、なめらかにつなぐ
+    state.bestMatch = res ? { ...smoothMatch(prev, res), evals: res.evals, ms, at: now } : null;
+    $("best-match").textContent = bestMatchText(state.bestMatch, mirrorView);
+  }
+  const guideBest = state.bestMatch ? state.bestMatch.best : lm && guide ? 0 : null;   // 手があるのに、まだ値が無い時は 0(そろっていない)。手かガイドが無い時は、判定しない(null)
+  const guideHint = state.bestMatch && state.bestMatch.best < T.guideOverlap ? bestMoveText(state.bestMatch, mirrorView) : "";   // 「右へ 12%、時計回りに 8度」
+  const evalWith = (sharp) => evaluate({ mode: state.mode, landmarks: lm, label, frame, motion, brightness: state.bright, sharp, wantHand: step ? step.hand : undefined, guideOverlap: guideBest, guideHint });
   let r = evalWith(state.sharp);   // 1回目: いまのコマの、くっきり度で(ピント以外の条件が、そろっているかを、見るため)
   const othersOk = r.checks.every((c) => c.id === "sharp" || c.ok);   // ピント以外の条件が、全部、そろっているか
   const cooling = now < state.cooldownUntil;   // 撮った直後(次の案内を、見せる間)
@@ -443,7 +455,7 @@ function loop() {
   const winSharp = state.hs.bestSharp != null ? Math.max(state.hs.bestSharp, state.sharp ?? 0) : state.sharp;   // 1秒の間の、いちばん高い、くっきり度(無ければ、いまのコマ)
   r = evalWith(winSharp);   // 2回目: ピントの条件は、1秒の間に、1コマでも、下限を超えたかで、見る
   const nails = lm && step && step.mode === "back" ? fingertipRects(lm, frame) : null;   // 手の甲を撮る時だけ、爪の四角を出す
-  drawHand(lm, r.allOk, guide, !!(gm && gm.overlap != null && gm.overlap >= T.guideOverlap), nails);
+  drawHand(lm, r.allOk, guide, !!(state.bestMatch && state.bestMatch.best >= T.guideOverlap), nails);
   renderChecks(r.checks);
 
   if (cooling || !step) {
@@ -458,15 +470,6 @@ function loop() {
   if (state.frameCount % 2 === 0) {   // いま見えている手(左右の判定が、合っているかを、確かめるため)
     if (seenHand) { const f = seenHand; $("seen").textContent = "いま見えている手: " + handName(f.hand) + "の" + (f.facing === "palm" ? "手のひら側" : "手の甲側"); }
     else $("seen").textContent = "いま見えている手: (なし)";
-  }
-  // ガイドとの最大一致(平行移動と回転で、いちばん高い一致)。6コマに1回だけ計算する。表示だけで、撮影の条件には、使わない
-  if (!lm || !guide) {
-    if (state.bestMatch) { state.bestMatch = null; $("best-match").textContent = bestMatchText(null); }
-  } else if (state.frameCount % 6 === 0) {
-    const t0 = performance.now(), res = bestGuideMatch(lm, guide, frame), ms = performance.now() - t0;
-    const prev = state.bestMatch && now - state.bestMatch.at < 700 ? state.bestMatch : null;   // 途切れていなければ、前の値と、なめらかにつなぐ
-    state.bestMatch = res ? { ...smoothMatch(prev, res), evals: res.evals, ms, at: now } : null;
-    $("best-match").textContent = bestMatchText(state.bestMatch, state.facingMode === "user");
   }
   const bm = state.bestMatch ? { best: Math.round(state.bestMatch.best * 100), overlap: Math.round(state.bestMatch.overlap * 100), moveXPct: Math.round(state.bestMatch.dx * 100), moveYPct: Math.round(state.bestMatch.dy * 100), deg: Math.round(state.bestMatch.deg), ms: Math.round(state.bestMatch.ms * 10) / 10, evals: state.bestMatch.evals } : null;   // 映像の元の向き(右・下が +)。ms: 1回の計算の時間
   if (state.frameCount % 5 === 0) $("numbers-text").textContent = lm ? JSON.stringify({ ...r.numbers, bestMatch: bm, sharpPatches: state.sharps, sharpBestIn1s: state.hs.bestSharp == null ? null : Math.round(state.hs.bestSharp) }, null, 1) : "(手が、映っていません) 明るさ: " + (r.numbers.bright ?? "-");

@@ -130,25 +130,33 @@ try {
   await waitGuide("人差し指と中指が、重なっています。少し、離してください");
   check("B3 遠い・指が曲がっている・指が閉じている、のガイドが、順に、出る", true);
 
-  // 手の形のガイド(うすい形): 手のひらモードで、画面の真ん中に出る。いまの手と重なっていれば(一致 50%以上)緑、そうでなければ白
+  // 手の形のガイド(うすい形): 手のひらモードで、画面の真ん中に出る。いまの手と重なっていれば(最大一致 60%以上)緑、そうでなければ白
   //   ガイドだけの画素(透明度 40〜75)の、平均の色で見る
   const guidePix = () => ev(`(() => { const c = document.getElementById("overlay"); const x0 = Math.round(c.width * 0.42), y0 = Math.round(c.height * 0.55); const d = c.getContext("2d").getImageData(x0, y0, Math.round(c.width * 0.16), Math.round(c.height * 0.2)).data; let n = 0, r = 0, g = 0, b = 0; for (let i = 0; i < d.length; i += 4) { if (d[i + 3] >= 65 && d[i + 3] <= 110) { n++; r += d[i]; g += d[i + 1]; b += d[i + 2]; } } return n ? { n, r: Math.round(r / n), g: Math.round(g / n), b: Math.round(b / n) } : { n: 0 }; })()`);
   await setHand({ hand: "left", facing: "palm", scale: 0.8, curl: 1 });
   let gp = { n: 0 };
   for (let k = 0; k < 80; k++) { gp = await guidePix(); if (gp.n > 50 && gp.g - gp.r > 50) break; await sleep(100); }
-  check("G1 手のひらモード: ガイド(うすい形)が出ている。ガイドと同じ位置の手(一致 50%以上)では、ガイドは緑", gp.n > 50 && gp.g - gp.r > 50, JSON.stringify(gp));
+  check("G1 手のひらモード: ガイド(うすい形)が出ている。ガイドと同じ位置の手(最大一致 60%以上)では、ガイドは緑", gp.n > 50 && gp.g - gp.r > 50, JSON.stringify(gp));
   await setHand({ hand: "left", facing: "palm", scale: 0.8, curl: 1, cx: 0.8 });
   for (let k = 0; k < 80; k++) { gp = await guidePix(); if (gp.n > 50 && Math.abs(gp.g - gp.r) < 20) break; await sleep(100); }
-  check("G2 手を右にずらして、一致が下がると、ガイドは、白に戻る", gp.n > 50 && Math.abs(gp.g - gp.r) < 20, JSON.stringify(gp));
-  const guideLi = () => ev(`(() => { const li = [...document.querySelectorAll("#checks li")].find((l) => l.textContent.includes("ガイドに重なっている")); return li ? li.className : null; })()`);
-  check("G5 チェック一覧に『ガイドに重なっている』がある。手をずらして(一致が下がる)と、そろっていない(ng)。案内の文も、出る", (await guideLi()) === "ng", String(await guideLi()));
-  await setHand({ hand: "left", facing: "palm", scale: 0.8, curl: 1, cx: 0.62 });   // 中央の許容の中で、ガイドから、ずらす
-  await sleep(600);
-  check("G5b 中央の許容の中でも、ガイドから、ずれていれば(一致が 50% 未満)、案内は『手を、ガイドの形に、重ねてください』(指が曲がっているので、指の案内が、先に出る場合は、ng のまま)", (await guideLi()) === "ng", String(await guideLi()));
+  check("G2 手を右に大きくずらして(範囲の外。最大一致が下がる)と、ガイドは、白に戻る", gp.n > 50 && Math.abs(gp.g - gp.r) < 20, JSON.stringify(gp));
+  const guideLi = () => ev(`(() => { const li = [...document.querySelectorAll("#checks li")].find((l) => l.textContent.includes("ガイドの形に合っている")); return li ? li.className : null; })()`);
+  check("G5 チェック一覧に『ガイドの形に合っている』がある。手を大きくずらして(範囲の外。最大一致が下がる)と、そろっていない(ng)", (await guideLi()) === "ng", String(await guideLi()));
+  await setHand({ hand: "left", facing: "palm", scale: 0.8, curl: 1, cx: 0.62 });   // 中央の許容の中で、ガイドから、ずらす(最大一致の範囲の中)
+  let gs = null;
+  for (let k = 0; k < 60; k++) { gs = await guideLi(); if (gs === "ok") break; await sleep(100); }
+  check("G5b 中央の許容の中で、ガイドからずれていても、形が合っていれば(最大一致 60%以上)、そろう(ok)。『そのまま』の一致では、そろわない位置", gs === "ok", String(gs));
+  await setHand({ hand: "left", facing: "palm", scale: 0.8, rot: 25 });   // 手首を中心に、25度、回す
+  gs = null;
+  for (let k = 0; k < 60; k++) { gs = await guideLi(); if (gs === "ok") break; await sleep(100); }
+  check("G5d 手を回しても(25度)、形が合っていれば、そろう(ok)", gs === "ok", String(gs));
+  await setHand({ hand: "left", facing: "palm", scale: 0.8, tilt: 0.6 });   // 手を傾ける(幅が縮む): 形が違う
+  await waitGuide("手を、ガイドの形に、重ねてください").catch(() => {});
+  check("G5c 手を傾けると(形が違う。最大でも 60% 未満)、そろわない(ng)。案内は『手を、ガイドの形に、重ねてください(…)』で、動かす向きが付く", (await guideLi()) === "ng" && /^手を、ガイドの形に、重ねてください(\(.+\))?$/.test(await guide()), (await guideLi()) + " / " + (await guide()));
   await setHand({ hand: "left", facing: "palm", scale: 0.8, curl: 1 });
   let gl = null;
   for (let k = 0; k < 60; k++) { gl = await guideLi(); if (gl === "ok") break; await sleep(100); }
-  check("G6 ガイドに重ねると(一致 50%以上)、『ガイドに重なっている』が、そろう(ok)", gl === "ok", String(gl));
+  check("G6 ガイドに重ねると(最大一致 60%以上)、『ガイドの形に合っている』が、そろう(ok)", gl === "ok", String(gl));
   await ev(`window.__handNow = null; true`);
   await sleep(500);
   gp = await guidePix();
