@@ -213,7 +213,7 @@ test("ガイドとの一致: 手の甲のガイドに、手のひらの手を重
   assert.equal(maskIoU(null, gb.sil), null);
 });
 
-test("ガイドの形に合っている: 最大一致が 60% 未満だと、条件が、そろわない。ガイドの文が、出る。60% 以上で、そろう。渡さない時(試験など)は、判定しない", () => {
+test("ガイドの形に合っている: 最大一致が 50% 未満だと、条件が、そろわない。ガイドの文が、出る。50% 以上で、そろう。渡さない時(試験など)は、判定しない", () => {
   const hand = makeHand({ hand: "right", facing: "palm" });
   const at = (o) => run("palm", hand, o);
   const low = at({ guideOverlap: 0.21 });
@@ -472,6 +472,36 @@ test("止まっている時間: 崩れたら、数え直し。holdMs 続けば�
   r = holdProgress(r, true, 2000);
   r = holdProgress(r, true, 2000 + T.holdMs); assert.ok(r.ready && r.progress === 1);
 });
+
+// ---- 中指と薬指の角度は、見ない(平行に並びやすい)。ほかの組は、今まで通り ----
+{
+  // ring(薬指)を、付け根のまわりに回して、中指と同じ向きにする(deg 度だけ、ずらして)。 pair 0 なら、人差し指を中指に、2 なら、小指を、薬指に、そろえる
+  const align = (lm, frame, mover, ref, extra = 0) => {
+    const P = lm.map((q) => ({ x: q.x * frame.w, y: q.y * frame.h })), F = { 0: [5, 6, 7, 8], 1: [9, 10, 11, 12], 2: [13, 14, 15, 16], 3: [17, 18, 19, 20] };
+    const m = P[F[mover][0]], dir = (f) => Math.atan2(P[F[f][3]].y - P[F[f][0]].y, P[F[f][3]].x - P[F[f][0]].x);
+    const d = dir(ref) - dir(mover) + (extra * Math.PI) / 180, co = Math.cos(d), si = Math.sin(d);
+    for (const i of F[mover].slice(1)) { const x = P[i].x - m.x, y = P[i].y - m.y; P[i] = { x: m.x + co * x - si * y, y: m.y + si * x + co * y }; }
+    return P.map((p) => ({ x: p.x / frame.w, y: p.y / frame.h, z: 0 }));
+  };
+  const base = makeHand({ spread: 12 });
+  test("指の間の角度: 中指と薬指が、平行(0.4度)でも、「指が重なっていない」は、そろう。数字(gaps)には、出る", () => {
+    const lm = align(base.lm, FRAME, 2, 1, 0.4), r = run("palm", { lm, label: base.label });
+    assert.ok(fingerShape(lm, FRAME).gaps[1] < T.openGapMinDeg, JSON.stringify(fingerShape(lm, FRAME).gaps));
+    assert.ok(r.checks.find((c) => c.id === "open").ok && r.numbers.gaps[1] <= 1, JSON.stringify(r.numbers.gaps));
+  });
+  test("指の間の角度: 人差し指と中指、薬指と小指は、今まで通り、重なっていると、そろわない(名前つきの案内)", () => {
+    const a = align(base.lm, FRAME, 0, 1, 0.4), b = align(base.lm, FRAME, 3, 2, 0.4);
+    const ra = run("palm", { lm: a, label: base.label }), rb = run("palm", { lm: b, label: base.label });
+    assert.ok(!ra.checks.find((c) => c.id === "open").ok && ra.guide === "人差し指と中指が、重なっています。少し、離してください", ra.guide);
+    assert.ok(!rb.checks.find((c) => c.id === "open").ok && rb.guide === "薬指と小指が、重なっています。少し、離してください", rb.guide);
+  });
+  test("指の間の角度: 中指と薬指が平行で、ほかの組も閉じていると、ほかの組の名前で、案内が出る(中指と薬指は、飛ばす)", () => {
+    const lm = align(align(base.lm, FRAME, 2, 1, 0.4), FRAME, 3, 2, 0.4);
+    const r = run("palm", { lm, label: base.label });
+    assert.equal(r.guide, "薬指と小指が、重なっています。少し、離してください");
+    assert.deepEqual(T.openGapSkipPairs, [1]);
+  });
+}
 
 // ---- ガイドとの最大一致(平行移動と回転で、いちばん高い一致) ----
 {

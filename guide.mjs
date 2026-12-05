@@ -5,17 +5,18 @@
 
 // ---- しきい値 ----
 // 版(ファイルが、新旧、混ざっていないかを、画面で、確かめるための、印)。 guide.mjs と app.js で、同じ値にする
-export const VERSION = "v50";
+export const VERSION = "v51";
 
 export const T = {
   edge: 0.02,          // 手の点が、画面の端から、この割合より、外にあると、「はみ出している」
   sizeMin: 0.65,       // 手の大きさ(手の枠の、長い方 ÷ 画面の短い辺)。これより小さいと「遠い」
   sizeMax: 1.10,       // これより大きいと「近い」(縦長の画面では、手が、画面の短い辺より、長くなっても、幅の中に、収まる)
-  guideOverlap: 0.60,  // ガイドとの一致した面積の、最小。 v50 から、「最大一致」(位置と回転を、動かして、いちばん高くした値。bestGuideMatch)で見る。 0.50 → 0.60(2026-12-05): 向きの合わない手(逆に傾けた・上下逆)でも、最大が 0.47〜0.50 に、なってしまうため。合った手は、0.73〜1.00(作り物の手)。 これ以上で、ガイド(うすい形)が緑になり、条件「ガイドの形に合っている」が、そろう
+  guideOverlap: 0.50,  // ガイドとの一致した面積の、最小。 v50 から、「最大一致」(位置と回転を、動かして、いちばん高くした値。bestGuideMatch)で見る。 0.50 → 0.60(2026-12-05)→ 0.50(同じ日、利用者の指定で戻した)。 0.50 では、向きの大きくずれた手(逆に傾けた・上下逆)の最大が 0.47〜0.50 で、境目になる(作り物の手。合った手は 0.73〜1.00)。 これ以上で、ガイド(うすい形)が緑になり、条件「ガイドの形に合っている」が、そろう
   centerTol: 0.25,     // 手の中心が、画面の中心から、この割合(画面の幅・高さに対して)より外れると、「中央に」
   flatMin: 0.45,       // 手のひらの幅 ÷ 高さ。これより小さいと、「傾いている」(カメラに、まっすぐ向けていない)
   extendRatio: 1.12,   // 指が伸びている: (指先〜手首) ÷ (第2関節〜手首) が、これ以上
   openGapMinDeg: 1.5,  // となり合う指の、開き(度)の、最小。「重なっていない」の目安。目的(皮膚・関節・爪)では、大きく開く必要は、ない(6度、3度では、厳しすぎた)
+  openGapSkipPairs: [1],  // 角度を見ない、となり合う指の組の番号(0 = 人差し指と中指、1 = 中指と薬指、2 = 薬指と小指)。 中指と薬指は、平行に並びやすく、重なっていなくても、角度が小さくなるため、見ない(2026-12-05。利用者の指定)
   openTotalMinDeg: 0,  // 人差し指〜小指の、開きの合計(度)の、最小。0 = 見ない
   stillWindowMs: 400,  // 動きを見る、時間の幅
   brightMin: 60,       // 手のあたりの、明るさ(0〜255)。これより暗いと「暗い」
@@ -554,7 +555,7 @@ export function evaluate(input) {
       const bent = shape.extend.findIndex((v) => v < T.extendRatio);
       ok.extend = bent < 0;
       if (!ok.extend) msgs.extend = FINGERS[bent].name + "を、まっすぐ、伸ばしてください";
-      const narrow = shape.gaps.findIndex((g) => g < T.openGapMinDeg);
+      const narrow = shape.gaps.findIndex((g, i) => !T.openGapSkipPairs.includes(i) && g < T.openGapMinDeg);   // 角度を見ない組(中指と薬指)は、飛ばす
       ok.open = narrow < 0 && shape.total >= T.openTotalMinDeg;
       if (narrow >= 0) msgs.open = FINGERS[narrow].name + "と" + FINGERS[narrow + 1].name + "が、重なっています。少し、離してください";
       else if (!ok.open) msgs.open = "指を、少し、離してください";
