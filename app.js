@@ -4,7 +4,7 @@
 import { createHandLandmarker } from "./hand_setup.mjs";
 import { T, evaluate, facingOf, VERSION, holdProgress, stepHold, motionScore, pointsOf, meanLuma, toGray, sharpness, patchCenters, combineMeasures, makeGuide, GUIDE_TILT_DEG, bestGuideMatch, smoothMatch, bestMatchText, bestMoveText, fingertipRects, nailCropMatrix, SIL, SIL_BONES, PALM_POLY, silDisks, STEPS, nextStep, stepHelp, stepFileName, nailFileName } from "./guide.mjs";
 
-const APP_VERSION = "v52";   // guide.mjs の VERSION と、同じ値(違えば、古いファイルが、混ざっている)
+const APP_VERSION = "v53";   // guide.mjs の VERSION と、同じ値(違えば、古いファイルが、混ざっている)
 
 const $ = (id) => document.getElementById(id);
 const video = $("video");
@@ -169,9 +169,11 @@ function renderChecks(checks) {
 // ---- カメラ ----
 // ---- カメラの、付け直し ----
 //   起動の直後、映像の絵だけが、小さく出ることがある(iPhone)。「カメラを切り替える」を、2回押すと、直る = カメラを、付け直すと、直る。
-//   そこで、カメラを始めた時(起動、切り替え)と、画面の向きが変わった時は、映像が出た約1秒後に、カメラを、1回だけ、付け直す(くり返さない)。 撮った写真は、消えない。
+//   そこで、カメラを始めた時(起動、切り替え)と、画面の向きが変わった時は、映像が出た約1秒後に、カメラを、1回だけ、付け直す(くり返さない)。
+//   v53: 映像を板(canvas)に描く標準の見せ方では、この付け直しは、しない(付け直しで、画面が一度消えて、書き直されるため)。 ?view=video の時だけ、行う。 撮った写真は、消えない。
 const REATTACH_MS = 1000;
 function maybeReattach(now) {
+  if (VIEW_CANVAS) return;   // v53: 映像を板に描く見せ方では、付け直さない(付け直しで、画面が一度消えて、書き直されるため。小さくなる不具合も、起きない)
   if (!state.reattachWanted || !state.stream || !video.videoWidth || state.capturing) return;
   if (!state.reattachAt) { state.reattachAt = now + REATTACH_MS; return; }
   if (now < state.reattachAt) return;
@@ -181,6 +183,7 @@ window.addEventListener("resize", () => {
   const portrait = window.innerHeight > window.innerWidth;
   if (portrait === state.screenPortrait) return;   // アドレス欄の出入りなど、向きが同じ時は、何もしない
   state.screenPortrait = portrait;
+  if (VIEW_CANVAS) return;   // 板に描く見せ方では、付け直さない(映像の大きさは、layoutVideo が、計算し直す)
   state.reattachWanted = true;
   state.reattachAt = performance.now() + REATTACH_MS;
 });
@@ -189,7 +192,7 @@ window.addEventListener("resize", () => {
 async function startCamera({ reattach = true } = {}) {
   stopCamera();
   const token = ++state.camToken;
-  state.reattachWanted = reattach;
+  state.reattachWanted = reattach && !VIEW_CANVAS;
   state.reattachAt = 0;
   // 付け直しの間は、撮影の判定を、数え直す
   state.hs = { since: null, bestSharp: null, log: [] };

@@ -395,23 +395,28 @@ try {
   // ---- カメラの付け直し(起動の直後に、映像の絵だけが小さく出ることがある対策) ----
   const calls = () => ev(`window.__gumCalls.length`);
   const settle = async (n) => { await waitFor(`window.__gumCalls && window.__gumCalls.length >= ${n}`, "カメラを " + n + " 回", 20000).catch(() => {}); await sleep(3500); return calls(); };
-  await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
-  await load("?fake=1&gum=count");
-  const c1 = await settle(2);
-  check("R1 起動すると、映像が出た後に、カメラを、1回だけ、付け直す(合わせて 2回。3.5秒たっても、2回のまま)。映像は、出ている", c1 === 2 && /カメラが映っています/.test(await text("#status")) && (await ev(`document.getElementById("video").videoWidth > 0`)), JSON.stringify([c1, await text("#status")]));
-  await ev(`document.getElementById("shoot").click(); true`);
-  await waitFor(`document.querySelectorAll("#steps li.done").length === 1`, "手動の撮影", 8000).catch(() => {});
-  await ev(`document.getElementById("flip").click(); true`);
-  const c2 = await settle(c1 + 2);
-  check("R2 「カメラを切り替える」を押した時も、切り替えた後に、1回だけ、付け直す(2回 増える)", c2 === c1 + 2, JSON.stringify([c1, c2]));
-  check("R3 付け直しても、撮った写真は、消えない", (await ev(`document.querySelectorAll("#steps li.done").length`)) === 1, String(await ev(`document.querySelectorAll("#steps li.done").length`)));
-  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-  const c3 = await settle(c2 + 1);
-  check("R4 画面の向きが変わった時(横 → 縦)は、1回だけ、付け直す", c3 === c2 + 1, JSON.stringify([c2, c3]));
-  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 780, deviceScaleFactor: 2, mobile: true });
-  await sleep(3500);
-  const c4 = await calls();
-  check("R5 向きが同じまま、大きさだけが変わる時(アドレス欄の出入りなど)は、付け直さない", c4 === c3, JSON.stringify([c3, c4]));
+  for (const mode of ["canvas", "video"]) {
+    const re = mode === "video" ? 1 : 0;   // 付け直す回数(標準の、板に描く見せ方では、付け直さない。?view=video では、今まで通り、1回)
+    const tag = mode === "video" ? "【?view=video】" : "【標準: 板に描く】";
+    await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
+    await load("?fake=1&gum=count" + (mode === "video" ? "&view=video" : ""));
+    const c1 = await settle(1 + re);
+    check("R1 " + tag + " 起動すると、" + (re ? "映像が出た後に、カメラを、1回だけ、付け直す(合わせて 2回。3.5秒たっても、2回のまま)" : "カメラは、付け直さない(1回のまま。3.5秒たっても、1回)") + "。映像は、出ている", c1 === 1 + re && /カメラが映っています/.test(await text("#status")) && (await ev(`document.getElementById("video").videoWidth > 0`)), JSON.stringify(c1));
+    await ev(`document.getElementById("shoot").click(); true`);
+    await waitFor(`document.querySelectorAll("#steps li.done").length === 1`, "手動の撮影", 8000).catch(() => {});
+    await ev(`document.getElementById("flip").click(); true`);
+    const c2 = await settle(c1 + 1 + re);
+    check("R2 " + tag + " 「カメラを切り替える」を押すと、" + (re ? "切り替えた後に、1回だけ、付け直す(2回 増える)" : "切り替えるだけ(1回 増える。付け直しは、しない)"), c2 === c1 + 1 + re, JSON.stringify([c1, c2]));
+    check("R3 " + tag + " 切り替えても、撮った写真は、消えない", (await ev(`document.querySelectorAll("#steps li.done").length`)) === 1, String(await ev(`document.querySelectorAll("#steps li.done").length`)));
+    await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    const c3 = await settle(c2 + re);
+    check("R4 " + tag + " 画面の向きが変わった時(横 → 縦)は、" + (re ? "1回だけ、付け直す" : "付け直さない(カメラの回数は、増えない)"), c3 === c2 + re, JSON.stringify([c2, c3]));
+    await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 780, deviceScaleFactor: 2, mobile: true });
+    await sleep(3500);
+    const c4 = await calls();
+    check("R5 " + tag + " 向きが同じまま、大きさだけが変わる時(アドレス欄の出入りなど)は、付け直さない", c4 === c3, JSON.stringify([c3, c4]));
+    await send("Emulation.setDeviceMetricsOverride", { width: 0, height: 0, deviceScaleFactor: 0, mobile: false });
+  }
   await send("Emulation.setDeviceMetricsOverride", { width: 0, height: 0, deviceScaleFactor: 0, mobile: false });
 
   // ---- C. PWA(manifest、アイコン、サービスワーカー、オフライン) ----
